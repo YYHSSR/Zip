@@ -66,8 +66,17 @@ internal static partial class Native
     [LibraryImport("user32.dll", EntryPoint = "SendMessageW")]
     private static partial nint SendMessage(nint window, uint message, nint wParam, ref ListItemState state);
 
+    [LibraryImport("kernel32.dll", EntryPoint = "GetDiskFreeSpaceExW", StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetDiskFreeSpaceEx(string directory, out ulong available, nint total, nint free);
+
     [LibraryImport("kernel32.dll")]
     private static partial int GetCurrentPackageFullName(ref int length, nint name);
+
+    /// <summary>Bytes the user can still write under an existing directory, including network shares.</summary>
+    public static long? FreeSpace(string directory) =>
+        GetDiskFreeSpaceEx(Path.TrimEndingDirectorySeparator(directory) + "\\", out ulong available, 0, 0)
+            ? (long)Math.Min(available, long.MaxValue) : null;
 
     public static bool IsPackaged
     {
@@ -100,7 +109,8 @@ internal static partial class Native
 
     public static void NotifyAssociationsChanged() => SHChangeNotify(0x08000000, 0, 0, 0);
 
-    public static void UseExplorerTheme(Control control) => SetWindowTheme(control.Handle, "Explorer", null);
+    public static void UseExplorerTheme(Control control) => SetWindowTheme(control.Handle,
+        BrowserAppearance.Dark ? "DarkMode_Explorer" : "Explorer", null);
 
     /// <summary>Paints the Windows 11 caption in the window's own surface color. Ignored by older systems.</summary>
     public static void TintCaption(Form form, Color caption, Color text)

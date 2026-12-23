@@ -28,7 +28,9 @@ bool EndsWith(std::wstring_view name, std::wstring_view suffix) {
 bool IsArchive(std::wstring_view name) {
     constexpr std::wstring_view extensions[] = {
         L".zip", L".7z", L".rar", L".tar", L".tgz", L".txz", L".tbz", L".tbz2", L".tzst",
-        L".gz", L".xz", L".bz2", L".zst", L".iso", L".cab", L".wim", L".deb", L".rpm", L".001"
+        L".gz", L".xz", L".bz2", L".zst", L".iso", L".cab", L".wim", L".deb", L".rpm", L".001",
+        L".zipx", L".jar", L".war", L".ear", L".apk", L".ipa", L".xpi", L".nupkg", L".vsix", L".whl", L".mrpack",
+        L".cbz", L".cbr", L".lzh", L".lha", L".arj", L".cpio"
     };
     for (auto extension : extensions) {
         if (EndsWith(name, extension))

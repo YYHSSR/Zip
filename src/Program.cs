@@ -10,6 +10,12 @@ internal static class Program
     private static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
+        Application.SetColorMode(AppSettings.Current.Theme switch
+        {
+            1 => SystemColorMode.Classic,
+            2 => SystemColorMode.Dark,
+            _ => SystemColorMode.System
+        });
         try
         {
             if (args is ["--associate"] or ["--unassociate"])
@@ -151,8 +157,9 @@ internal static class Program
                 {
                     try
                     {
+                        long? size = await ArchiveEngine.MeasureAsync(session, secret, step, token);
                         ExtractResult done = await ArchiveEngine.ExtractAsync(session, output, newFolder, null, secret, null,
-                            step, dialog.AskConflict, token, smart: newFolder && settings.SmartExtract);
+                            step, dialog.AskConflict, token, smart: newFolder && settings.SmartExtract, size: size);
                         skipped += done.Skipped;
                         lastDirectory = done.Directory;
                         lastPassword = secret ?? lastPassword;
@@ -193,13 +200,6 @@ internal static class Program
             if (folder is not null && Directory.Exists(folder))
                 Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true })?.Dispose();
         }
-    }
-
-    /// <summary>Shows "(2/5) name · status" and maps each archive's 0–100% onto one overall bar.</summary>
-    private sealed class StepProgress(IProgress<JobProgress> inner, int index, int total, string name) : IProgress<JobProgress>
-    {
-        public void Report(JobProgress value) => inner.Report(new($"（{index + 1}/{total}）{name} · {value.Status}",
-            (index * 100 + (value.Percent ?? 0)) / total));
     }
 
     internal static JobResult<T> WithPassword<T>(IWin32Window? owner, string title, string? initial,

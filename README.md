@@ -11,7 +11,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4?style=flat-square&logo=windows&logoColor=white)](https://github.com/YYHSSR/Zip)
 [![.NET](https://img.shields.io/badge/.NET-10-512BD4?style=flat-square&logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
 [![WinForms](https://img.shields.io/badge/UI-WinForms-68217A?style=flat-square)](https://github.com/YYHSSR/Zip)
-[![Version](https://img.shields.io/badge/version-0.4.2-2EA043?style=flat-square)](https://github.com/YYHSSR/Zip)
+[![Version](https://img.shields.io/badge/version-0.5.0-2EA043?style=flat-square)](https://github.com/YYHSSR/Zip)
 [![License](https://img.shields.io/badge/license-Non--Commercial%20%7C%20ShareAlike-8B5CF6?style=flat-square)](LICENSE)
 
 [功能](#功能) · [快速开始](#快速开始) · [格式](#支持的格式) · [使用](#使用) · [构建](#构建) · [许可证](#第三方与许可证)
@@ -27,9 +27,9 @@ ZIP 是一个面向 Windows x64 的归档工具。它把右键快速压缩、格
 |  |  |
 |:---|:---|
 | **🖱️ 右键即用**<br><br>资源管理器右键直接压缩为 ZIP / 7z，或解压到此处、同名文件夹、其他文件夹。Windows 11 从「显示更多选项」进入。 | **🗂️ 格式覆盖**<br><br>创建 ZIP、7z、TAR 及压缩 TAR；读取 RAR、ISO、WIM、CAB、DEB、RPM 等常见格式；单文件还可创建 gzip、xz、bzip2。 |
-| **✏️ 浏览与编辑**<br><br>像文件管理器一样浏览压缩包；ZIP、7z、TAR、WIM 支持添加、删除、重命名，外部修改后还能提示写回。 | **🧠 智能解压**<br><br>只有一个顶层项目时自动去掉多余的一层文件夹；默认开启，可在设置中关闭。 |
+| **✏️ 浏览与编辑**<br><br>像文件管理器一样浏览压缩包；ZIP、7z、TAR、WIM 支持添加、删除、重命名，外部修改后还能提示写回；已签名的 JAR / APK 修改前会提醒。 | **🧠 智能解压**<br><br>只有一个顶层项目时自动去掉多余的一层文件夹；默认开启，可在设置中关闭。 |
 | **🪟 多窗口与批量**<br><br>多个压缩包在同一进程内各占一个窗口；重复打开会切换窗口；多选压缩包解压时共用一个进度窗口，并优先尝试上次成功的密码。 | **⚡ 流处理与性能**<br><br>TAR 系列尽量流式处理；浏览、提取所选和保留下载安全标记时按需使用临时文件，避免无谓地整包展开。 |
-| **🔐 密码与安全**<br><br>密码只保留在当前归档窗口，调用引擎时通过短生命周期进程参数传递；AES ZIP 使用可打印 ASCII 密码，中文密码建议使用 7z。 | **🎨 原生轻量**<br><br>WinForms 原生界面，高 DPI；不安装后台服务，不包含账号系统或遥测，文件关联与右键菜单可随时移除。 |
+| **🔐 密码与安全**<br><br>密码只保留在当前归档窗口，通过输入管道交给引擎，不出现在进程命令行中；AES ZIP 使用可打印 ASCII 密码，中文密码建议使用 7z。 | **🎨 原生轻量**<br><br>WinForms 原生界面，高 DPI，支持深色模式；不安装后台服务，不包含账号系统或遥测，文件关联与右键菜单可随时移除。 |
 
 ## 贡献者
 
@@ -90,8 +90,8 @@ Windows 会跳到 ZIP 的默认应用设置页，需要你点「设置默认值�
 | 操作 | 格式 |
 |:---|:---|
 | **创建** | ZIP、7z、TAR、TAR.GZ、TAR.XZ、TAR.BZ2；单文件 gzip、xz、bzip2 |
-| **读取** | ZIP、7z、RAR / RAR5、TAR、TGZ、TXZ、TBZ2、TAR.ZST、GZ、XZ、BZ2、ZST、ISO、CAB、WIM、DEB、RPM |
-| **编辑** | ZIP、7z、TAR、WIM |
+| **读取** | ZIP、7z、RAR / RAR5、TAR、TGZ、TXZ、TBZ2、TAR.ZST、GZ、XZ、BZ2、ZST、ISO、CAB、WIM、DEB、RPM、LZH、ARJ、CPIO；以及 JAR、WAR、EAR、APK、IPA、XPI、NUPKG、VSIX、WHL、MRPACK、ZIPX、CBZ、CBR |
+| **编辑** | ZIP、7z、TAR、WIM，以及 JAR、WAR、EAR、APK、IPA、XPI、NUPKG、VSIX、WHL、MRPACK、CBZ |
 | **只读** | RAR / RAR5、ISO、压缩的 TAR、分卷及其他不支持原地修改的格式 |
 
 分卷压缩包需要放在同一目录，打开入口文件即可，例如 `name.7z.001` 或 `name.part01.rar`。
@@ -100,17 +100,18 @@ Windows 会跳到 ZIP 的默认应用设置页，需要你点「设置默认值�
 
 ### 右键菜单
 
-- 普通文件或文件夹：**压缩为 ZIP**、**压缩为 7z**、**压缩为其他格式**。前两项使用较低压缩级别；第三项打开格式、压缩级别和保存位置设置。
+- 普通文件或文件夹：**压缩为 ZIP**、**压缩为 7z**、**压缩为其他格式**。前两项使用较低压缩级别；第三项打开格式、压缩级别、分卷大小、密码和保存位置设置；多选时可以勾选「每个项目单独压缩」。
 - 压缩包：**解压到此处**、**解压到同名文件夹**、**解压到其他文件夹**、**用 ZIP 打开**。
 - 多选文件或文件夹时，右键菜单会按当前选择批量处理。
 
 ### 浏览与编辑
 
 - 双击列表中的文件：解压到临时目录并用系统默认程序打开；可执行文件会先确认。右键可选择「打开方式…」。
-- ZIP、7z、TAR、WIM 在外部程序中保存修改后，ZIP 会询问是否更新到压缩包。
+- 可编辑的压缩包，其中的文件在外部程序中保存修改后，ZIP 会询问是否更新到压缩包。
 - 「添加」或把文件拖进列表，会加到当前文件夹；`Delete` 删除，`F2` 重命名。
 - RAR、ISO、压缩的 TAR、分卷等格式只读。
 - 加密 7z 的文件名加密在编辑后保留。
+- 编辑 JAR 后条目会重新排序：`java -jar` 和类路径加载不受影响，但用 `JarInputStream` 流式读取的工具可能读不到清单。
 - 地址栏每一级都可点击跳转；`Alt + ↑` 返回上一级；`Ctrl + F` 搜索整个压缩包。
 - 列表支持按列排序、选中后解压、拖出、完整性校验；打开 ZIP 时可切换文件名编码。
 - 「解压」按钮的下拉菜单提供「解压到当前文件夹」和「解压到同名文件夹」。
@@ -124,14 +125,16 @@ Windows 会跳到 ZIP 的默认应用设置页，需要你点「设置默认值�
 - 默认压缩级别
 - 打开程序前确认
 - 写回提示
+- 颜色：跟随系统、浅色或深色（重新打开 ZIP 后生效）
 
 设置保存在 `%LOCALAPPDATA%\ZIP\settings.json`。
 
 ### 密码与安全
 
-- 密码只保留在当前归档窗口内，调用引擎时以短生命周期的进程参数传递。
+- 密码只保留在当前归档窗口内，通过输入管道交给引擎，其他程序无法从命令行看到。
 - 创建 AES ZIP 使用可打印 ASCII 密码；需要中文密码时选择 7z。
 - 提取到已有目录时，遇到同名顶层文件或目录可以选择保留两份或跳过。
+- 解压前会检查目标磁盘空间，不够时不会开始解压。
 - 解压前建议先看清目标目录，避免覆盖已有文件。
 
 ## 构建
@@ -161,6 +164,14 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Build.ps1 `
 
 主程序目标框架为 .NET 10，资源管理器扩展由 `shell/ExplorerCommand.cpp` 编译为 `QuickZipShell.dll`。所有 .NET 依赖随发布目录提供，开发工具不需要分发给最终用户。
 
+### 测试
+
+构建后运行自动测试，覆盖压缩、解压、加密、分卷、编辑、格式列表一致性和窗口布局：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Test.ps1
+```
+
 ## 架构
 
 ```mermaid
@@ -175,7 +186,8 @@ flowchart LR
 |:---|:---|
 | `src/` | C# WinForms 主程序、归档引擎、设置、文件关联、单实例逻辑 |
 | `shell/` | 资源管理器右键扩展与 MSIX 清单 |
-| `scripts/` | 构建、右键菜单注册、图标与资源生成 |
+| `tests/` | 自动测试（不依赖第三方测试框架） |
+| `scripts/` | 构建、测试、右键菜单注册、图标与资源生成 |
 | `assets/` | 图标源文件 |
 | `dist/` | 构建输出（已忽略，不提交） |
 | `README.md` / `LICENSE` | 文档与许可 |

@@ -6,6 +6,7 @@ internal sealed class SettingsDialog : Form
     private readonly CheckBox smart = Option("智能解压：压缩包里只有一个顶层文件夹或文件时，「解压到同名文件夹」不再多套一层");
     private readonly CheckBox openFolder = Option("解压完成后打开目标文件夹");
     private readonly ComboBox level = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140 };
+    private readonly ComboBox theme = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140 };
     private readonly CheckBox confirmRunnable = Option("打开压缩包中的程序或脚本前先确认");
     private readonly CheckBox writeBack = Option("在压缩包中打开的文件被修改后，询问是否更新到压缩包");
 
@@ -30,6 +31,10 @@ internal sealed class SettingsDialog : Form
         level.Items.AddRange(["快速", "标准", "最高"]);
         var levelRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new(0, 4, 0, 0) };
         levelRow.Controls.AddRange([new Label { Text = "「压缩为其他格式」的默认级别", AutoSize = true, Margin = new(0, 7, 10, 0) }, level]);
+
+        theme.Items.AddRange(["跟随系统", "浅色", "深色"]);
+        var themeRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new(0, 4, 0, 0) };
+        themeRow.Controls.AddRange([new Label { Text = "颜色（重新打开 ZIP 后生效）", AutoSize = true, Margin = new(0, 7, 10, 0) }, theme]);
 
         var defaults = new PillButton { Text = "设为默认压缩软件…", Size = new(168, 34), Margin = new(0, 4, 10, 0) };
         defaults.Click += (_, _) => FileAssociation.MakeDefault(this);
@@ -59,6 +64,7 @@ internal sealed class SettingsDialog : Form
             Heading("解压"), smart, openFolder,
             Heading("压缩"), levelRow,
             Heading("打开压缩包中的文件"), confirmRunnable, writeBack,
+            Heading("外观"), themeRow,
             Heading("系统"), systemRow,
             buttons]);
         buttons.Width = column.PreferredSize.Width - 40;
@@ -69,6 +75,7 @@ internal sealed class SettingsDialog : Form
         smart.Checked = settings.SmartExtract;
         openFolder.Checked = settings.OpenFolderAfterExtract;
         level.SelectedIndex = Math.Clamp(settings.CompressionLevel, 0, 2);
+        theme.SelectedIndex = Math.Clamp(settings.Theme, 0, 2);
         confirmRunnable.Checked = settings.ConfirmRunnable;
         writeBack.Checked = settings.OfferWriteBack;
         ok.Click += (_, _) => Commit();
@@ -87,6 +94,7 @@ internal sealed class SettingsDialog : Form
         settings.SmartExtract = smart.Checked;
         settings.OpenFolderAfterExtract = openFolder.Checked;
         settings.CompressionLevel = level.SelectedIndex;
+        settings.Theme = theme.SelectedIndex;
         settings.ConfirmRunnable = confirmRunnable.Checked;
         settings.OfferWriteBack = writeBack.Checked;
         settings.Save();
@@ -107,7 +115,7 @@ internal static class InputPrompt
         BrowserAppearance.Apply(dialog);
         var prompt = new Label { Text = label, Location = new(16, 14), AutoSize = true };
         var input = new TextBox { Location = new(16, 40), Width = 388, Text = initial };
-        var error = new Label { Location = new(16, 70), AutoSize = true, ForeColor = Color.Firebrick };
+        var error = new Label { Location = new(16, 70), AutoSize = true, ForeColor = BrowserAppearance.Error };
         var ok = new Button { Text = "确定", Location = new(236, 88), DialogResult = DialogResult.OK };
         var cancel = new Button { Text = "取消", Location = new(322, 88), DialogResult = DialogResult.Cancel };
         input.TextChanged += (_, _) =>

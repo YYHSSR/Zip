@@ -78,7 +78,7 @@ internal sealed class Breadcrumb : Control
         Graphics canvas = e.Graphics;
         canvas.Clear(BrowserAppearance.BackdropOf(Parent));
         var frame = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-        BrowserAppearance.FillRounded(canvas, Enabled ? Color.White : BrowserAppearance.Sidebar, frame, 6);
+        BrowserAppearance.FillRounded(canvas, Enabled ? BrowserAppearance.Field : BrowserAppearance.Sidebar, frame, 6);
         BrowserAppearance.StrokeRounded(canvas, BrowserAppearance.Border, frame, 6);
         if (leading is not null)
             canvas.DrawImage(leading, 10, (Height - leading.Height) / 2);

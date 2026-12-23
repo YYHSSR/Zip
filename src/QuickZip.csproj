@@ -9,7 +9,10 @@
     <AssemblyName>ZIP</AssemblyName>
     <ApplicationIcon>ZIP.ico</ApplicationIcon>
     <Product>ZIP</Product>
-    <Version>0.4.2</Version>
+    <Version>0.5.0</Version>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ZIP.Tests" />
+  </ItemGroup>
 </Project>

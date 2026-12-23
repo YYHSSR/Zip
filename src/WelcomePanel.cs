@@ -29,7 +29,7 @@ internal sealed class WelcomePanel : Panel
     {
         Dock = DockStyle.Fill;
         DoubleBuffered = true;
-        BackColor = Color.White;
+        BackColor = BrowserAppearance.Field;
         Font = font;
 
         var icon = new Panel { Size = new(76, 76), Margin = new(0, 0, 0, 18), BackColor = Color.Transparent };
@@ -153,7 +153,7 @@ internal sealed class WelcomePanel : Panel
         if (zone.Width <= 0 || zone.Height <= 0)
             return;
         if (dropping)
-            BrowserAppearance.FillRounded(e.Graphics, Color.FromArgb(248, 246, 254), zone, 14);
+            BrowserAppearance.FillRounded(e.Graphics, BrowserAppearance.DropTarget, zone, 14);
         using var pen = new Pen(dropping ? BrowserAppearance.Accent : BrowserAppearance.Border, dropping ? 2 : 1.4f)
         {
             DashStyle = System.Drawing.Drawing2D.DashStyle.Dash, DashPattern = [5, 4]

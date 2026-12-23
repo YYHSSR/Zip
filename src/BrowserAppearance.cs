@@ -7,16 +7,25 @@ internal static class BrowserAppearance
 {
     private static bool Plain => SystemInformation.HighContrast;
 
-    public static Color Surface => Plain ? SystemColors.Window : Color.FromArgb(251, 250, 253);
-    public static Color Sidebar => Plain ? SystemColors.Window : Color.FromArgb(243, 241, 248);
-    public static Color Border => Plain ? SystemColors.WindowText : Color.FromArgb(226, 222, 234);
-    public static Color Ink => Plain ? SystemColors.WindowText : Color.FromArgb(36, 31, 49);
-    public static Color Muted => Plain ? SystemColors.GrayText : Color.FromArgb(104, 97, 120);
-    public static Color Accent => Plain ? SystemColors.Highlight : Color.FromArgb(98, 72, 196);
-    public static Color AccentText => Plain ? SystemColors.HighlightText : Color.White;
-    public static Color AccentSoft => Plain ? SystemColors.Window : Color.FromArgb(236, 231, 251);
-    public static Color Hover => Plain ? SystemColors.Highlight : Color.FromArgb(232, 228, 243);
-    public static Color Pressed => Plain ? SystemColors.Highlight : Color.FromArgb(220, 214, 238);
+    public static bool Dark => !Plain && Application.IsDarkModeEnabled;
+
+    private static Color Pick(Color contrast, int light, int dark) =>
+        Plain ? contrast : Color.FromArgb(unchecked((int)0xFF000000) | (Dark ? dark : light));
+
+    public static Color Surface => Pick(SystemColors.Window, 0xFBFAFD, 0x1F1D25);
+    public static Color Sidebar => Pick(SystemColors.Window, 0xF3F1F8, 0x25232D);
+    /// <summary>Lists, text boxes, menus and other places content sits on.</summary>
+    public static Color Field => Pick(SystemColors.Window, 0xFFFFFF, 0x2A2832);
+    public static Color Border => Pick(SystemColors.WindowText, 0xE2DEEA, 0x413D4D);
+    public static Color Ink => Pick(SystemColors.WindowText, 0x241F31, 0xECE9F4);
+    public static Color Muted => Pick(SystemColors.GrayText, 0x686178, 0xA9A3BA);
+    public static Color Accent => Pick(SystemColors.Highlight, 0x6248C4, 0xB3A1F5);
+    public static Color AccentText => Pick(SystemColors.HighlightText, 0xFFFFFF, 0x1E1733);
+    public static Color AccentSoft => Pick(SystemColors.Window, 0xECE7FB, 0x37304F);
+    public static Color DropTarget => Pick(SystemColors.Window, 0xF8F6FE, 0x302B40);
+    public static Color Error => Pick(SystemColors.WindowText, 0xB22222, 0xFF9A93);
+    public static Color Hover => Pick(SystemColors.Highlight, 0xE8E4F3, 0x393545);
+    public static Color Pressed => Pick(SystemColors.Highlight, 0xDCD6EE, 0x464056);
 
     private static readonly string IconFont =
         FontFamily.Families.Any(family => family.Name == "Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
@@ -170,6 +179,8 @@ internal sealed class FlatRenderer : ToolStripProfessionalRenderer
     {
         if (e.ToolStrip is not ToolStripDropDown)
             e.TextColor = e.Item.Enabled ? BrowserAppearance.Ink : BrowserAppearance.Muted;
+        else if (BrowserAppearance.Dark)
+            e.TextColor = e.Item.Enabled ? BrowserAppearance.Ink : BrowserAppearance.Muted;
         base.OnRenderItemText(e);
     }
 
@@ -190,12 +201,12 @@ internal sealed class FlatRenderer : ToolStripProfessionalRenderer
         public override Color MenuItemSelected => BrowserAppearance.Hover;
         public override Color MenuItemBorder => BrowserAppearance.Hover;
         public override Color MenuBorder => BrowserAppearance.Border;
-        public override Color ToolStripDropDownBackground => Color.White;
-        public override Color ImageMarginGradientBegin => Color.White;
-        public override Color ImageMarginGradientMiddle => Color.White;
-        public override Color ImageMarginGradientEnd => Color.White;
+        public override Color ToolStripDropDownBackground => BrowserAppearance.Field;
+        public override Color ImageMarginGradientBegin => BrowserAppearance.Field;
+        public override Color ImageMarginGradientMiddle => BrowserAppearance.Field;
+        public override Color ImageMarginGradientEnd => BrowserAppearance.Field;
         public override Color SeparatorDark => BrowserAppearance.Border;
-        public override Color SeparatorLight => Color.White;
+        public override Color SeparatorLight => BrowserAppearance.Field;
     }
 }
 
@@ -232,7 +243,7 @@ internal sealed class PillButton : Button
         Color fill = Primary
             ? pressing ? ControlPaint.Dark(BrowserAppearance.Accent, 0.05f) :
               hovering ? ControlPaint.Light(BrowserAppearance.Accent, 0.15f) : BrowserAppearance.Accent
-            : pressing ? BrowserAppearance.Pressed : hovering ? BrowserAppearance.Hover : Color.White;
+            : pressing ? BrowserAppearance.Pressed : hovering ? BrowserAppearance.Hover : BrowserAppearance.Field;
         var bounds = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
         BrowserAppearance.FillRounded(canvas, fill, bounds, 6);
         if (!Primary)

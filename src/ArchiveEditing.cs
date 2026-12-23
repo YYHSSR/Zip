@@ -7,7 +7,9 @@ internal static partial class ArchiveEngine
 {
     private static readonly Dictionary<string, string> WritableTypes = new(StringComparer.OrdinalIgnoreCase)
     {
-        [".zip"] = "zip", [".7z"] = "7z", [".tar"] = "tar", [".wim"] = "wim"
+        [".zip"] = "zip", [".7z"] = "7z", [".tar"] = "tar", [".wim"] = "wim",
+        [".jar"] = "zip", [".war"] = "zip", [".ear"] = "zip", [".apk"] = "zip", [".ipa"] = "zip", [".xpi"] = "zip",
+        [".nupkg"] = "zip", [".vsix"] = "zip", [".whl"] = "zip", [".mrpack"] = "zip", [".cbz"] = "zip"
     };
 
     /// <summary>
@@ -63,11 +65,15 @@ internal static partial class ArchiveEngine
         var args = new List<string> { command, "-t" + type, "-bsp1", "-spd" };
         if (options.CodePage.HasValue)
             args.Add("-mcp=" + options.CodePage.Value);
+        // Mark new names as UTF-8, as when creating a ZIP. Otherwise they are stored in the local code page and
+        // read back garbled by Java and on systems in other languages.
+        if (type == "zip")
+            args.Add("-mcu=on");
         if (!string.IsNullOrEmpty(options.Password))
         {
             if (adding && type == "zip" && (options.Password.Length > 99 || options.Password.Any(ch => ch is < ' ' or > '~')))
                 throw new ArchiveException("7-Zip 引擎写入加密 ZIP 时只支持最多 99 个可打印 ASCII 字符的密码。");
-            args.Add("-p" + options.Password);
+            args.Add("-p");
             if (adding && type == "zip")
                 args.Add("-mem=AES256");
             if (type == "7z" && options.EncryptNames)
@@ -86,7 +92,7 @@ internal static partial class ArchiveEngine
         using var lists = new TempDirectory();
         args.Add("-i@" + await WriteListAsync(lists.Path, relativePaths, token));
         args.AddRange(["--", session.OriginalPath]);
-        await RunAsync(args, root, token, onLine: Report(progress, "正在更新压缩包…"));
+        await RunAsync(args, root, token, password: options.Password, onLine: Report(progress, "正在更新压缩包…"));
     }
 
     public static async Task DeleteAsync(ArchiveSession session, IReadOnlyList<string> archivePaths, EditOptions options,
@@ -98,7 +104,7 @@ internal static partial class ArchiveEngine
         using var lists = new TempDirectory();
         args.Add("-i@" + await WriteListAsync(lists.Path, archivePaths, token));
         args.AddRange(["--", session.OriginalPath]);
-        await RunAsync(args, null, token, onLine: Report(progress, "正在删除…"));
+        await RunAsync(args, null, token, password: options.Password, onLine: Report(progress, "正在删除…"));
     }
 
     /// <summary>Renames entries; renaming a folder renames everything inside it too.</summary>
@@ -113,7 +119,7 @@ internal static partial class ArchiveEngine
         args.AddRange(["--", session.OriginalPath]);
         foreach (var (from, to) in pairs)
             args.AddRange([from, to]);
-        await RunAsync(args, null, token, onLine: Report(progress, "正在重命名…"));
+        await RunAsync(args, null, token, password: options.Password, onLine: Report(progress, "正在重命名…"));
     }
 
     /// <summary>

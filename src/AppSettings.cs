@@ -6,7 +6,7 @@ namespace QuickZip;
 internal sealed class AppSettings
 {
     private const int RecentLimit = 8;
-    private static readonly string FilePath = Path.Combine(
+    internal static string FilePath { get; set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ZIP", "settings.json");
     private static AppSettings? current;
 
@@ -15,9 +15,13 @@ internal sealed class AppSettings
     // Window
     public int[]? Bounds { get; set; }
     public bool Maximized { get; set; }
-    public int Splitter { get; set; }
+    /// <summary>Folder pane width at 100% scaling. Replaces "Splitter", whose saved values grew on every launch.</summary>
+    public int SidebarWidth { get; set; } = 220;
     public List<string> Recent { get; set; } = [];
     public bool AssociationHintDismissed { get; set; }
+
+    // Appearance: 0 follow Windows, 1 light, 2 dark
+    public int Theme { get; set; }
 
     // Extraction
     public bool SmartExtract { get; set; } = true;

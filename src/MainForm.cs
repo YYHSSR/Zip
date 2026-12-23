@@ -45,6 +45,8 @@ internal sealed class MainForm : Form
     private readonly ToolStripDropDownButton add = new("添加");
     private readonly ToolStripButton remove = new("删除");
     private readonly OpenedFiles opened;
+    private bool sidebarPlaced;
+    private bool signatureAccepted;
     private bool writable;
     private bool namesEncrypted;
     private bool draggingOut;
@@ -56,8 +58,8 @@ internal sealed class MainForm : Form
     private readonly WelcomePanel welcome;
     private readonly SplitContainer browser = new()
     {
-        Dock = DockStyle.Fill, Size = new(900, 430), SplitterDistance = 220,
-        Panel1MinSize = 140, Panel2MinSize = 340, SplitterWidth = 1, Margin = new Padding(0)
+        Dock = DockStyle.Fill, FixedPanel = FixedPanel.Panel1,
+        SplitterWidth = 1, Margin = new Padding(0)
     };
     private readonly List<TempDirectory> staged = [];
     private readonly JobStatus jobStatus = new();
@@ -154,6 +156,7 @@ internal sealed class MainForm : Form
         navigation.ColumnStyles.Add(new(SizeType.Absolute, 0));
         navigation.ColumnStyles.Add(new(SizeType.Absolute, 240));
         up.Image = BrowserAppearance.Glyph('', 16);
+        up.BackColor = BrowserAppearance.Surface;
         up.FlatAppearance.BorderSize = 0;
         up.FlatAppearance.MouseOverBackColor = BrowserAppearance.Hover;
         up.FlatAppearance.MouseDownBackColor = BrowserAppearance.Pressed;
@@ -198,12 +201,14 @@ internal sealed class MainForm : Form
 
         // File list
         files.SmallImageList = entryIcons;
+        files.BackColor = BrowserAppearance.Field;
         files.ForeColor = BrowserAppearance.Ink;
         files.AccessibleName = "压缩包中的文件";
         files.Columns.Add(ColumnTitles[0], 340);
-        files.Columns.Add(ColumnTitles[1], 140);
-        files.Columns.Add(ColumnTitles[2], 96, HorizontalAlignment.Right);
-        files.Columns.Add(ColumnTitles[3], 150);
+        files.Columns.Add(ColumnTitles[1], LogicalToDeviceUnits(120));
+        files.Columns.Add(ColumnTitles[2], LogicalToDeviceUnits(84), HorizontalAlignment.Right);
+        files.Columns.Add(ColumnTitles[3], LogicalToDeviceUnits(136));
+        files.ClientSizeChanged += (_, _) => FitNameColumn();
         files.HandleCreated += (_, _) =>
         {
             Native.UseExplorerTheme(files);
@@ -290,10 +295,8 @@ internal sealed class MainForm : Form
         sidebar.Controls.Add(folders, 0, 1);
         browser.BackColor = BrowserAppearance.Border;
         browser.Panel1.Controls.Add(sidebar);
-        browser.Panel2.BackColor = Color.White;
+        browser.Panel2.BackColor = BrowserAppearance.Field;
         browser.Panel2.Controls.Add(files);
-        if (settings.Splitter > 0)
-            browser.SplitterDistance = settings.Splitter;
 
         var content = new Panel { Dock = DockStyle.Fill, BackColor = BrowserAppearance.Border, Margin = new(0, 4, 0, 0), Padding = new(1) };
         welcome.OpenRequested += ChooseArchive;
@@ -438,8 +441,8 @@ internal sealed class MainForm : Form
     private void BuildSearchBox()
     {
         var glyph = BrowserAppearance.Glyph('', 14, BrowserAppearance.Muted);
-        searchBox.BackColor = Color.White;
-        search.BackColor = Color.White;
+        searchBox.BackColor = BrowserAppearance.Field;
+        search.BackColor = BrowserAppearance.Field;
         search.Dock = DockStyle.None;
         search.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         search.AccessibleName = "搜索压缩包内容";
@@ -454,7 +457,7 @@ internal sealed class MainForm : Form
         search.LostFocus += (_, _) => searchBox.Invalidate();
         search.EnabledChanged += (_, _) =>
         {
-            search.BackColor = searchBox.BackColor = search.Enabled ? Color.White : BrowserAppearance.Sidebar;
+            search.BackColor = searchBox.BackColor = search.Enabled ? BrowserAppearance.Field : BrowserAppearance.Sidebar;
             searchBox.Invalidate();
         };
         searchBox.Paint += (_, e) =>
@@ -499,8 +502,44 @@ internal sealed class MainForm : Form
         Rectangle bounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
         settings.Bounds = [bounds.X, bounds.Y, bounds.Width, bounds.Height];
         settings.Maximized = WindowState == FormWindowState.Maximized;
-        settings.Splitter = browser.SplitterDistance;
+        if (sidebarPlaced)
+            settings.SidebarWidth = (int)Math.Round(browser.SplitterDistance * 96d / DeviceDpi);
         settings.Save();
+    }
+
+    /// <summary>
+    /// Restores the folder pane once the browser has its real size. Setting it earlier measured it against a
+    /// placeholder width, and the pane then grew in proportion every time the window was opened.
+    /// </summary>
+    private void PlaceSidebar()
+    {
+        if (sidebarPlaced || !browser.Visible || browser.Width <= 0)
+            return;
+        int smallest = LogicalToDeviceUnits(140), list = LogicalToDeviceUnits(340);
+        browser.SplitterDistance = Math.Clamp(LogicalToDeviceUnits(settings.SidebarWidth), smallest,
+            Math.Max(smallest, browser.Width - list));
+        browser.Panel1MinSize = smallest;
+        browser.Panel2MinSize = Math.Min(list, browser.Width - browser.SplitterDistance - browser.SplitterWidth);
+        sidebarPlaced = true;
+        // The list keeps the scroll bar of its first, narrower layout until a column changes after it has settled.
+        BeginInvoke(() =>
+        {
+            if (files.IsDisposed)
+                return;
+            files.Columns[0].Width--;
+            FitNameColumn();
+        });
+    }
+
+    /// <summary>Gives the name column whatever the others leave, so size and date stay in view.</summary>
+    private void FitNameColumn()
+    {
+        if (files.Columns.Count < 4)
+            return;
+        int others = files.Columns[1].Width + files.Columns[2].Width + files.Columns[3].Width;
+        int width = Math.Max(LogicalToDeviceUnits(160), files.ClientSize.Width - others - 1);
+        if (files.Columns[0].Width != width)
+            files.Columns[0].Width = width;
     }
 
     // ── Folder tree ────────────────────────────────────────────────────
@@ -726,6 +765,7 @@ internal sealed class MainForm : Form
         // Listing needed the password, so file names are encrypted; keep them that way when editing.
         namesEncrypted = secret is not null;
         writable = ArchiveEngine.CanModify(candidate);
+        signatureAccepted = false;
         codePage = null;
         lastExtracted = null;
         Text = Path.GetFileName(candidate.OriginalPath);
@@ -789,6 +829,7 @@ internal sealed class MainForm : Form
             files.EnsureVisible(0);
         welcome.Visible = false;
         browser.Visible = true;
+        PlaceSidebar();
 
         string archiveName = Path.GetFileName(session.OriginalPath);
         var segments = new List<string> { archiveName };
@@ -889,7 +930,8 @@ internal sealed class MainForm : Form
     {
         if (jobStatus.IsRunning || archive is not { } session)
             return;
-        string[]? selection = onlySelected ? ArchivePaths(SelectedRows()) : null;
+        ArchiveRow[] rows = onlySelected ? SelectedRows() : [];
+        string[]? selection = onlySelected ? ArchivePaths(rows) : null;
         if (selection is { Length: 0 })
             return;
         using var picker = new FolderBrowserDialog
@@ -899,7 +941,8 @@ internal sealed class MainForm : Form
         };
         if (picker.ShowDialog(this) != DialogResult.OK)
             return;
-        await RunExtractionAsync(session, picker.SelectedPath, false, selection);
+        await RunExtractionAsync(session, picker.SelectedPath, false, selection, onlySelected
+            ? rows.SelectMany(row => row.AllFiles()).Distinct().Sum(file => file.Item?.Size ?? 0) : contents?.TotalSize);
     }
 
     private async Task ExtractBesideAsync(bool newFolder)
@@ -908,16 +951,17 @@ internal sealed class MainForm : Form
             return;
         string parent = Path.GetDirectoryName(session.OriginalPath)!;
         string target = newFolder ? Path.Combine(parent, ArchiveFormat.BaseName(session.OriginalPath)) : parent;
-        await RunExtractionAsync(session, target, newFolder, null);
+        await RunExtractionAsync(session, target, newFolder, null, contents?.TotalSize);
     }
 
-    private async Task RunExtractionAsync(ArchiveSession session, string destination, bool newFolder, string[]? selection)
+    private async Task RunExtractionAsync(ArchiveSession session, string destination, bool newFolder, string[]? selection,
+        long? size)
     {
         var result = await Program.WithPasswordAsync<ExtractResult>(this, password, secret =>
         {
             var running = jobStatus.RunAsync((progress, token) => ArchiveEngine.ExtractAsync(session, destination, newFolder,
                 codePage, secret, selection, progress, () => JobDialog.AskConflict(this), token,
-                smart: newFolder && settings.SmartExtract));
+                smart: newFolder && settings.SmartExtract, size: size));
             UpdateButtons();
             return running;
         }, accepted => password = accepted);
@@ -1059,6 +1103,14 @@ internal sealed class MainForm : Form
     {
         if (jobStatus.IsRunning || archive is not { } session || contents is not { } viewed || !writable)
             return false;
+        if (!signatureAccepted && viewed.IsSigned(session.OriginalPath))
+        {
+            if (MessageBox.Show(this, $"「{Path.GetFileName(session.OriginalPath)}」带有数字签名。\n\n" +
+                    "修改后签名会失效，应用可能无法安装或运行，需要重新签名。要继续吗？", "修改已签名的文件",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                return false;
+            signatureAccepted = true;
+        }
         var result = await Program.WithPasswordAsync<bool>(this, password, secret =>
         {
             var options = Options(secret);
@@ -1244,7 +1296,7 @@ internal sealed class MainForm : Form
         return modified.Length > 16 ? modified[..16] : modified;
     }
 
-    private static string FormatSize(long? bytes)
+    internal static string FormatSize(long? bytes)
     {
         if (bytes is not long size)
             return "";

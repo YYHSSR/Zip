@@ -37,6 +37,24 @@ internal sealed record ArchiveRow(string Name, string Path, ArchiveItem? Item, A
     public string Type => Folder is not null ? "文件夹" :
         System.IO.Path.GetExtension(Name) is { Length: > 1 } extension ? extension[1..].ToUpperInvariant() : "文件";
 
+    /// <summary>This file, or every file below this folder.</summary>
+    public IEnumerable<ArchiveRow> AllFiles()
+    {
+        if (Folder is null)
+        {
+            yield return this;
+            yield break;
+        }
+        var pending = new Stack<ArchiveFolder>([Folder]);
+        while (pending.TryPop(out ArchiveFolder? folder))
+        {
+            foreach (ArchiveRow file in folder.Files)
+                yield return file;
+            foreach (ArchiveFolder child in folder.Folders.Values)
+                pending.Push(child);
+        }
+    }
+
     public IEnumerable<string> GetArchivePaths() =>
         Folder is null ? [Item!.Path] : Folder.GetArchivePaths();
 }
@@ -86,6 +104,16 @@ internal sealed class ArchiveContents
             folder.Files.Add(new(nameInFolder, relativePath, item, null));
         }
     }
+
+    /// <summary>True when the archive carries a signature that any change to it would invalidate.</summary>
+    public bool IsSigned(string archivePath) =>
+        Path.GetExtension(archivePath).Equals(".apk", StringComparison.OrdinalIgnoreCase) ||
+        Root.AsRow().AllFiles().Any(file =>
+            file.Path.Equals(".signature.p7s", StringComparison.OrdinalIgnoreCase) ||
+            file.Path.StartsWith("package/services/digital-signature/", StringComparison.OrdinalIgnoreCase) ||
+            file.Path.Contains("_CodeSignature/", StringComparison.OrdinalIgnoreCase) ||
+            file.Path.StartsWith("META-INF/", StringComparison.OrdinalIgnoreCase) &&
+                Path.GetExtension(file.Name).ToUpperInvariant() is ".SF" or ".RSA" or ".DSA" or ".EC");
 
     public IEnumerable<ArchiveRow> Search(string query)
     {

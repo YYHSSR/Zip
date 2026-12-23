@@ -8,6 +8,7 @@ namespace QuickZip;
 internal sealed record ArchiveFormat(string Label, string Extension, string Type, string? Filter = null,
     bool SingleFile = false)
 {
+    public bool CanSplit => Type is "zip" or "7z";
     public override string ToString() => Label;
 
     public static readonly ArchiveFormat Zip = new("ZIP (.zip)", ".zip", "zip");
@@ -27,10 +28,14 @@ internal sealed record ArchiveFormat(string Label, string Extension, string Type
     public static readonly string[] Compound =
         [".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tgz", ".txz", ".tbz", ".tbz2", ".tzst"];
 
+    // Keep in step with shell/AppxManifest.xml, shell/ExplorerCommand.cpp and FileAssociation.Descriptions.
+    // Office documents and e-books are ZIP files too, but people right-click those to compress them.
     public static readonly string[] ReadExtensions =
     [
         ".zip", ".7z", ".rar", ".tar", ".tgz", ".txz", ".tbz", ".tbz2", ".tzst",
-        ".gz", ".xz", ".bz2", ".zst", ".iso", ".cab", ".wim", ".deb", ".rpm", ".001"
+        ".gz", ".xz", ".bz2", ".zst", ".iso", ".cab", ".wim", ".deb", ".rpm", ".001",
+        ".zipx", ".jar", ".war", ".ear", ".apk", ".ipa", ".xpi", ".nupkg", ".vsix", ".whl", ".mrpack",
+        ".cbz", ".cbr", ".lzh", ".lha", ".arj", ".cpio"
     ];
 
     public static bool IsArchive(string path) =>
@@ -49,6 +54,14 @@ internal sealed record ArchiveFormat(string Label, string Extension, string Type
 
 internal sealed record ArchiveItem(string Path, bool Directory, long? Size, string Modified, bool Encrypted);
 internal sealed record JobProgress(string Status, int? Percent = null);
+
+/// <summary>Shows "(2/5) name · status" and maps each archive's 0–100% onto one overall bar.</summary>
+internal sealed class StepProgress(IProgress<JobProgress> inner, int index, int total, string name) : IProgress<JobProgress>
+{
+    public void Report(JobProgress value) => inner.Report(new($"（{index + 1}/{total}）{name} · {value.Status}",
+        (index * 100 + (value.Percent ?? 0)) / total));
+}
+
 internal enum ConflictAction { KeepBoth, Skip, Cancel }
 internal sealed record ExtractResult(string Directory, int Skipped);
 internal sealed class ArchiveException(string message, bool needsPassword = false) : IOException(message)
@@ -64,7 +77,7 @@ internal sealed class ArchiveSession(string originalPath) : IDisposable
 
     public string OriginalPath { get; } = Path.GetFullPath(originalPath);
 
-    private bool IsCompressedTar => ArchiveFormat.Compound.Any(ext =>
+    public bool IsCompressedTar => ArchiveFormat.Compound.Any(ext =>
         OriginalPath.EndsWith(ext, StringComparison.OrdinalIgnoreCase));
 
     public bool CanStreamTar => innerPath is null && IsCompressedTar && ArchiveEngine.ReadZone(OriginalPath) is null;
@@ -173,8 +186,8 @@ internal static partial class ArchiveEngine
             directory = encrypted = hasSize = false;
         }
 
-        await RunAsync(["l", "-slt", "-bsp0", .. ReadOptions(codePage, password), "--", path],
-            null, token, onLine: line =>
+        await RunAsync(["l", "-slt", "-bsp0", .. ReadOptions(codePage), "--", path],
+            null, token, password: password, onLine: line =>
             {
                 if (!inEntries)
                 {
@@ -213,7 +226,7 @@ internal static partial class ArchiveEngine
         IProgress<JobProgress> progress, CancellationToken token)
     {
         string path = await session.GetPathAsync(progress, token);
-        await RunAsync(["t", "-bsp1", .. ReadOptions(codePage, password), "--", path], null, token,
+        await RunAsync(["t", "-bsp1", .. ReadOptions(codePage), "--", path], null, token, password: password,
             onLine: Report(progress, "正在测试完整性…"));
     }
 
@@ -230,21 +243,22 @@ internal static partial class ArchiveEngine
             return;
         }
         string path = await session.GetPathAsync(progress, token);
-        args.AddRange(ReadOptions(codePage, password));
+        args.AddRange(ReadOptions(codePage));
         bool singleStream = new[] { ".gz", ".xz", ".bz2", ".zst" }.Contains(Path.GetExtension(path), FileNames);
         using var selection = selected is null || singleStream ? null : new TempDirectory();
         if (selection is not null)
             args.Add("-i@" + await WriteListAsync(selection.Path, selected!, token));
         args.AddRange(["--", path]);
-        await RunAsync(args, null, token, onLine: Report(progress, "正在解压…"));
+        await RunAsync(args, null, token, password: password, onLine: Report(progress, "正在解压…"));
         VerifyExtractedTree(stage, token);
     }
 
     public static async Task<ExtractResult> ExtractAsync(ArchiveSession session, string destination, bool newFolder,
         int? codePage, string? password, IReadOnlyList<string>? selected, IProgress<JobProgress> progress,
-        Func<ConflictAction> conflict, CancellationToken token, bool smart = false)
+        Func<ConflictAction> conflict, CancellationToken token, bool smart = false, long? size = null)
     {
         destination = Path.GetFullPath(destination);
+        RequireSpace(destination, size);
         if (newFolder)
         {
             string parent = Path.GetDirectoryName(destination)!;
@@ -328,7 +342,7 @@ internal static partial class ArchiveEngine
 
     public static async Task<string> CompressAsync(IReadOnlyList<string> sources, string output, ArchiveFormat format,
         int level, string? password, bool encryptNames, bool renameIfExists, IProgress<JobProgress> progress,
-        CancellationToken token)
+        CancellationToken token, long? volumeSize = null)
     {
         if (sources.Count == 0)
             throw new ArchiveException("请选择要压缩的文件或文件夹。");
@@ -343,6 +357,8 @@ internal static partial class ArchiveEngine
             throw new ArchiveException("7-Zip 引擎创建加密 ZIP 时只支持最多 99 个可打印 ASCII 字符。需要中文密码时，请选择 7z。");
         if (format.SingleFile && (paths.Length != 1 || !File.Exists(paths[0])))
             throw new ArchiveException("此格式每次只能压缩一个文件。");
+        if (volumeSize is not null && !format.CanSplit)
+            throw new ArchiveException("只有 ZIP 和 7z 支持分卷压缩。");
 
         output = Path.GetFullPath(output);
         string outputDir = Path.GetDirectoryName(output)!;
@@ -352,7 +368,7 @@ internal static partial class ArchiveEngine
             throw new ArchiveException("请将生成的压缩包保存到输入文件夹以外的位置。");
 
         Directory.CreateDirectory(outputDir);
-        if (!renameIfExists && Path.Exists(output))
+        if (!renameIfExists && IsTaken(output))
             throw new ArchiveException("输出位置已有同名项目。请选择其他文件名。");
         using var stage = TempDirectory.NextToOutput(outputDir);
         string list = await WriteListAsync(stage.Path, paths.Select(path => Path.GetFileName(path)), token);
@@ -373,19 +389,23 @@ internal static partial class ArchiveEngine
                 args.Add("-mx=" + level);
             if (format == ArchiveFormat.Zip)
                 args.AddRange(["-mm=Deflate", "-mcu=on"]);
+            if (volumeSize is long volume)
+                args.Add($"-v{volume}b");
             if (!string.IsNullOrEmpty(password))
             {
-                args.Add("-p" + password);
+                args.Add("-p");
                 if (format == ArchiveFormat.Zip)
                     args.Add("-mem=AES256");
                 if (format == ArchiveFormat.SevenZip && encryptNames)
                     args.Add("-mhe=on");
             }
             args.AddRange(["--", target]);
-            await RunAsync(args, sourceDir, token, onLine: Report(progress, "正在压缩…"));
+            await RunAsync(args, sourceDir, token, password: password, onLine: Report(progress, "正在压缩…"));
         }
 
         token.ThrowIfCancellationRequested();
+        if (volumeSize is not null)
+            return MoveVolumes(target, output, renameIfExists);
         while (true)
         {
             string final = renameIfExists ? FreeName(output, isDirectory: false) : output;
@@ -396,6 +416,82 @@ internal static partial class ArchiveEngine
             }
             catch (IOException) when (renameIfExists && Path.Exists(final)) { }
         }
+    }
+
+    /// <summary>Compresses every source into an archive of its own in <paramref name="directory"/>.</summary>
+    public static async Task<IReadOnlyList<string>> CompressEachAsync(IReadOnlyList<string> sources, string directory,
+        ArchiveFormat format, int level, string? password, bool encryptNames, IProgress<JobProgress> progress,
+        CancellationToken token, long? volumeSize = null)
+    {
+        var created = new List<string>();
+        for (int index = 0; index < sources.Count; index++)
+        {
+            string source = Path.GetFullPath(sources[index]);
+            string output = Path.Combine(directory, Path.GetFileName(CompressionDialog.SuggestedPath([source], format)));
+            created.Add(await CompressAsync([source], output, format, level, password, encryptNames, true,
+                new StepProgress(progress, index, sources.Count, Path.GetFileName(source)), token, volumeSize));
+        }
+        return created;
+    }
+
+    private static string VolumePath(string archive, int number) => $"{archive}.{number:000}";
+
+    private static bool IsTaken(string archive) => Path.Exists(archive) || Path.Exists(VolumePath(archive, 1));
+
+    /// <summary>Moves finished volumes into place together and returns the one to open.</summary>
+    private static string MoveVolumes(string staged, string output, bool renameIfExists)
+    {
+        string final = output;
+        for (int number = 2; renameIfExists && IsTaken(final); number++)
+            final = $"{output[..^Path.GetExtension(output).Length]} ({number}){Path.GetExtension(output)}";
+        int count = 0;
+        while (File.Exists(VolumePath(staged, count + 1)))
+            count++;
+        if (count == 0)
+            throw new ArchiveException("压缩引擎没有生成分卷文件。");
+        // A single volume is a complete archive, so it does not need the .001 suffix.
+        if (count == 1)
+        {
+            File.Move(VolumePath(staged, 1), final);
+            return final;
+        }
+        int moved = 0;
+        try
+        {
+            for (; moved < count; moved++)
+                File.Move(VolumePath(staged, moved + 1), VolumePath(final, moved + 1));
+        }
+        catch
+        {
+            for (; moved > 0; moved--)
+                File.Delete(VolumePath(final, moved));
+            throw;
+        }
+        return VolumePath(final, 1);
+    }
+
+    /// <summary>The unpacked size, or null when finding out would mean unpacking the archive first.</summary>
+    public static async Task<long?> MeasureAsync(ArchiveSession session, string? password,
+        IProgress<JobProgress> progress, CancellationToken token)
+    {
+        if (session.IsCompressedTar)
+            return null;
+        var items = await ListAsync(session, null, password, progress, token);
+        return items.Where(item => !item.Directory).Sum(item => item.Size ?? 0);
+    }
+
+    internal static Func<string, long?> FreeSpace { get; set; } = Native.FreeSpace;
+
+    /// <summary>Stops before a long extraction that cannot finish. Unknown sizes and drives are let through.</summary>
+    private static void RequireSpace(string destination, long? size)
+    {
+        string? existing = destination;
+        while (existing is not null && !Directory.Exists(existing))
+            existing = Path.GetDirectoryName(existing);
+        if (size is not long needed || existing is null || FreeSpace(existing) is not long free || needed <= free)
+            return;
+        throw new ArchiveException($"磁盘空间不足，没有开始解压。\n\n解压后需要 {MainForm.FormatSize(needed)}，" +
+            $"目标磁盘只剩 {MainForm.FormatSize(free)}。");
     }
 
     public static async Task UnwrapAsync(string source, string target, CancellationToken token)
@@ -439,13 +535,11 @@ internal static partial class ArchiveEngine
         }
     }
 
-    private static IEnumerable<string> ReadOptions(int? codePage, string? password)
+    private static IEnumerable<string> ReadOptions(int? codePage)
     {
         yield return "-spd";
         if (codePage.HasValue)
             yield return "-mcp=" + codePage.Value;
-        if (!string.IsNullOrEmpty(password))
-            yield return "-p" + password;
     }
 
     private static async Task<string> WriteListAsync(string directory, IEnumerable<string> entries, CancellationToken token)
@@ -489,9 +583,20 @@ internal static partial class ArchiveEngine
         };
     }
 
+    /// <summary>
+    /// Answers 7-Zip's password prompts. Command lines are visible to every other program of the same user,
+    /// and 7-Zip cannot parse a quotation mark in -p. Editing can prompt to open, to write and to confirm.
+    /// </summary>
+    private static async Task SupplyPasswordAsync(Stream input, string password, CancellationToken token)
+    {
+        byte[] answers = LeUtf8.GetBytes(string.Concat(Enumerable.Repeat(password + "\n", 8)));
+        try { await input.WriteAsync(answers, token); }
+        catch (IOException) { } // It finished without reading every answer.
+    }
+
     private static async Task RunAsync(IEnumerable<string> args, string? workingDirectory,
         CancellationToken token, Action<string>? onLine = null, Stream? binaryOutput = null,
-        Func<Stream, CancellationToken, Task>? feed = null)
+        Func<Stream, CancellationToken, Task>? feed = null, string? password = null)
     {
         token.ThrowIfCancellationRequested();
         if (!File.Exists(Executable))
@@ -568,6 +673,8 @@ internal static partial class ArchiveEngine
             {
                 if (feed is not null)
                     await feed(process.StandardInput.BaseStream, pipeToken);
+                else if (!string.IsNullOrEmpty(password))
+                    await SupplyPasswordAsync(process.StandardInput.BaseStream, password, pipeToken);
                 return null;
             }
             catch (Exception error) { return error; }
@@ -603,7 +710,11 @@ internal static partial class ArchiveEngine
         if (process.ExitCode == 0)
             return;
         string details = (errors + "\n" + string.Join("\n", recent)).Trim();
-        bool needsPassword = new[] { "Enter password", "Wrong password", "Cannot open encrypted archive" }
+        // The prompt is always printed when a password is supplied, so on its own it only means one was missing.
+        string[] markers = string.IsNullOrEmpty(password)
+            ? ["Enter password", "Wrong password", "Cannot open encrypted archive"]
+            : ["Wrong password", "Cannot open encrypted archive"];
+        bool needsPassword = markers
             .Any(marker => details.Contains(marker, StringComparison.OrdinalIgnoreCase));
         string message = needsPassword ? "此压缩包需要密码，或者密码不正确。" : process.ExitCode == 1
             ? "压缩引擎报告有文件未能完整处理。" : "压缩引擎无法完成任务。请检查文件是否完整、分卷是否齐全。";

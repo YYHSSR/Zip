@@ -16,21 +16,34 @@ internal static class FileAssociation
     private const string ProgIdPrefix = "ZIP.Archive";
     private const string LegacyProgId = "QuickZip.Archive";
 
-    private static readonly Dictionary<string, string> Descriptions = new(StringComparer.OrdinalIgnoreCase)
+    internal static readonly Dictionary<string, string> Descriptions = new(StringComparer.OrdinalIgnoreCase)
     {
         [".zip"] = "ZIP 压缩文件", [".7z"] = "7Z 压缩文件", [".rar"] = "RAR 压缩文件",
         [".tar"] = "TAR 归档文件", [".tgz"] = "TAR.GZ 压缩文件", [".txz"] = "TAR.XZ 压缩文件",
         [".tbz"] = "TAR.BZ2 压缩文件", [".tbz2"] = "TAR.BZ2 压缩文件", [".tzst"] = "TAR.ZST 压缩文件",
         [".gz"] = "GZ 压缩文件", [".xz"] = "XZ 压缩文件", [".bz2"] = "BZ2 压缩文件", [".zst"] = "ZST 压缩文件",
         [".iso"] = "ISO 光盘映像", [".cab"] = "CAB 压缩文件", [".wim"] = "WIM 映像文件",
-        [".deb"] = "DEB 软件包", [".rpm"] = "RPM 软件包", [".001"] = "分卷压缩文件"
+        [".deb"] = "DEB 软件包", [".rpm"] = "RPM 软件包", [".001"] = "分卷压缩文件",
+        [".zipx"] = "ZIPX 压缩文件", [".jar"] = "JAR 文件", [".war"] = "WAR 文件", [".ear"] = "EAR 文件",
+        [".apk"] = "Android 安装包", [".ipa"] = "iOS 安装包", [".xpi"] = "浏览器扩展包",
+        [".nupkg"] = "NuGet 包", [".vsix"] = "VSIX 扩展包", [".whl"] = "Python Wheel 包",
+        [".mrpack"] = "Modrinth 整合包", [".cbz"] = "CBZ 漫画文件", [".cbr"] = "CBR 漫画文件",
+        [".lzh"] = "LZH 压缩文件", [".lha"] = "LHA 压缩文件", [".arj"] = "ARJ 压缩文件",
+        [".cpio"] = "CPIO 归档文件"
+    };
+
+    // Files another program runs or installs. An OpenWithProgids entry alone is enough for Windows to make ZIP the
+    // default (a .jar would stop launching Java), so these rely on SupportedTypes, which only adds "Open with".
+    private static readonly HashSet<string> OpenWithOnly = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".jar", ".apk", ".vsix", ".xpi", ".mrpack"
     };
 
     private static string Executable => Environment.ProcessPath ?? Application.ExecutablePath;
     private static string OpenCommand => $"\"{Executable}\" \"%1\"";
     private static string ProgId(string extension) => $"{ProgIdPrefix}{extension}";
 
-    /// <summary>True when the per-user registration points at this copy of ZIP.exe.</summary>
+    /// <summary>True when the per-user registration points at this copy of ZIP.exe and covers every type it opens.</summary>
     public static bool IsRegistered
     {
         get
@@ -39,6 +52,9 @@ internal static class FileAssociation
                 return true;
             using RegistryKey? apps = Registry.CurrentUser.OpenSubKey(@"Software\RegisteredApplications");
             if (apps?.GetValue(AppName) as string != CapabilitiesKey)
+                return false;
+            using RegistryKey? map = Registry.CurrentUser.OpenSubKey($@"{CapabilitiesKey}\FileAssociations");
+            if (map is null || ArchiveFormat.ReadExtensions.Any(extension => map.GetValue(extension) is null))
                 return false;
             using RegistryKey? command = Registry.CurrentUser.OpenSubKey($@"{Classes}\{ProgId(".zip")}\shell\open\command");
             return string.Equals(command?.GetValue(null) as string, OpenCommand, StringComparison.OrdinalIgnoreCase);
@@ -87,6 +103,8 @@ internal static class FileAssociation
                 using (RegistryKey command = progId.CreateSubKey(@"shell\open\command"))
                     command.SetValue(null, OpenCommand);
             }
+            if (OpenWithOnly.Contains(extension))
+                continue;
             using (RegistryKey openWith = user.CreateSubKey($@"{Classes}\{extension}\OpenWithProgids"))
             {
                 openWith.SetValue(ProgId(extension), "");
