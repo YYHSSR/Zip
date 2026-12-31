@@ -9,6 +9,7 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        _ = Task.Run(() => TempDirectory.CleanAbandoned(Path.GetTempPath(), DateTime.UtcNow.AddDays(-7)));
         ApplicationConfiguration.Initialize();
         Application.SetColorMode(AppSettings.Current.Theme switch
         {

@@ -73,6 +73,16 @@ internal static partial class Native
     [LibraryImport("kernel32.dll")]
     private static partial int GetCurrentPackageFullName(ref int length, nint name);
 
+    [LibraryImport("kernel32.dll")]
+    private static unsafe partial int GetCurrentApplicationUserModelId(ref int length, char* name);
+
+    public static unsafe string? CurrentAppId()
+    {
+        int length = 256;
+        char* name = stackalloc char[length];
+        return GetCurrentApplicationUserModelId(ref length, name) == 0 ? new string(name) : null;
+    }
+
     /// <summary>Bytes the user can still write under an existing directory, including network shares.</summary>
     public static long? FreeSpace(string directory) =>
         GetDiskFreeSpaceEx(Path.TrimEndingDirectorySeparator(directory) + "\\", out ulong available, 0, 0)
@@ -89,12 +99,12 @@ internal static partial class Native
     }
 
     /// <summary>Reads the shell icon and type description for a name without touching the disk.</summary>
-    public static (Icon? Icon, string TypeName) ShellInfo(string name, bool directory)
+    public static (Icon? Icon, string TypeName) ShellInfo(string name, bool directory, bool withIcon = true)
     {
         const uint useAttributes = 0x10, icon = 0x100, small = 0x1, typeName = 0x400;
         var info = new ShellFileInfo();
         nint ok = SHGetFileInfo(name, directory ? 0x10u : 0x80u, ref info, (uint)Marshal.SizeOf<ShellFileInfo>(),
-            useAttributes | icon | small | typeName);
+            useAttributes | (withIcon ? icon | small : 0) | typeName);
         if (ok == 0)
             return (null, "");
         Icon? result = null;
@@ -160,14 +170,17 @@ internal sealed class ShellIcons(ImageList images)
         return Lookup(extension.Length > 1 ? extension : ".", directory: false);
     }
 
+    internal static string DisplayType(string extension, bool directory, string type) =>
+        !string.IsNullOrWhiteSpace(type) ? type :
+        directory ? "文件夹" : extension.Length > 1 ? extension[1..].ToUpperInvariant() + " 文件" : "文件";
+
     private (int Index, string Type) Lookup(string extension, bool directory)
     {
         string key = directory ? "\\folder" : extension;
         if (cache.TryGetValue(key, out var known))
             return known;
         var (icon, type) = Native.ShellInfo(directory ? "folder" : "file" + extension, directory);
-        if (string.IsNullOrWhiteSpace(type))
-            type = directory ? "文件夹" : extension.Length > 1 ? extension[1..].ToUpperInvariant() + " 文件" : "文件";
+        type = DisplayType(extension, directory, type);
         using Image picture = icon is null
             ? BrowserAppearance.EntryIcon(directory, images.ImageSize.Width)
             : icon.ToBitmap();

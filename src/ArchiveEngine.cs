@@ -109,31 +109,91 @@ internal sealed class ArchiveSession(string originalPath) : IDisposable
 internal sealed class TempDirectory : IDisposable
 {
     private bool ownsPath = true;
+    private readonly FileStream? lease;
     public string Path { get; }
 
-    public TempDirectory() => Path = Directory.CreateTempSubdirectory("QuickZip-").FullName;
+    public TempDirectory() : this(System.IO.Path.GetTempPath()) { }
+
+    // Lease files live outside the working tree, never among files supplied to the engine.
+    internal TempDirectory(string root)
+    {
+        Path = System.IO.Path.Combine(root, "QuickZip-" + Guid.NewGuid().ToString("N"));
+        lease = new FileStream(Path + ".lease", FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        try { Directory.CreateDirectory(Path); }
+        catch
+        {
+            lease.Dispose();
+            throw;
+        }
+    }
+
+    // An editor can outlive ZIP. Never scavenge its potentially modified files after a crash.
+    public static TempDirectory ForExternalUse() =>
+        new(Directory.CreateTempSubdirectory("QuickZip-").FullName, null);
+
+    internal static void CleanAbandoned(string root, DateTime cutoffUtc)
+    {
+        try
+        {
+            foreach (string marker in Directory.EnumerateFiles(root, "QuickZip-*.lease"))
+            {
+                string name = System.IO.Path.GetFileNameWithoutExtension(marker);
+                if (name.Length != 41 || !name.StartsWith("QuickZip-", StringComparison.Ordinal) ||
+                    !Guid.TryParseExact(name.AsSpan(9), "N", out _))
+                    continue;
+                try
+                {
+                    var file = new FileInfo(marker);
+                    if (file.LastWriteTimeUtc >= cutoffUtc || file.Length != 0 ||
+                        (file.Attributes & FileAttributes.ReparsePoint) != 0)
+                        continue;
+                    string directory = System.IO.Path.Combine(root, name);
+                    using (File.Open(marker, FileMode.Open, FileAccess.Read, FileShare.None))
+                    {
+                        if (Directory.Exists(directory))
+                        {
+                            if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0 ||
+                                Directory.GetLastWriteTimeUtc(directory) >= cutoffUtc)
+                                continue;
+                            Directory.Delete(directory, true);
+                        }
+                    }
+                    File.Delete(marker);
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
 
     // Creating it under the output directory lets extraction finish with same-volume moves.
     public static TempDirectory NextToOutput(string parent)
     {
-        var directory = new TempDirectory(System.IO.Path.Combine(parent, ".QuickZip-" + Guid.NewGuid().ToString("N")), true);
+        var directory = new TempDirectory(System.IO.Path.Combine(parent, ".QuickZip-" + Guid.NewGuid().ToString("N")), null);
         Directory.CreateDirectory(directory.Path);
         return directory;
     }
 
-    private TempDirectory(string path, bool _) => Path = path;
+    private TempDirectory(string path, FileStream? lease) => (Path, this.lease) = (path, lease);
 
     public TempDirectory Transfer()
     {
         ownsPath = false;
-        return new TempDirectory(Path, true);
+        return new TempDirectory(Path, lease);
     }
 
     public void Dispose()
     {
         if (!ownsPath)
             return;
-        try { Directory.Delete(Path, true); }
+        ownsPath = false;
+        try
+        {
+            try { Directory.Delete(Path, true); }
+            finally { lease?.Dispose(); }
+            if (lease is not null)
+                File.Delete(lease.Name);
+        }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
     }
@@ -165,25 +225,43 @@ internal static partial class ArchiveEngine
     public static async Task<IReadOnlyList<ArchiveItem>> ListAsync(ArchiveSession session, int? codePage,
         string? password, IProgress<JobProgress> progress, CancellationToken token)
     {
+        var items = new List<ArchiveItem>();
+        await ReadListingAsync(session, codePage, password, progress, token, items);
+        return items;
+    }
+
+    // A size preflight only needs the running total, even for archives with millions of entries.
+    private static async Task<long> ReadListingAsync(ArchiveSession session, int? codePage,
+        string? password, IProgress<JobProgress> progress, CancellationToken token, List<ArchiveItem>? items)
+    {
         string path = await session.GetPathAsync(progress, token);
         progress.Report(new("正在读取文件列表…"));
-        var items = new List<ArchiveItem>();
+        long total = 0;
         bool inEntries = false;
         string? type = null;
         string? name = null;
         string modified = "";
         long? size = null;
-        bool directory = false, encrypted = false, hasSize = false;
+        bool directory = false, encrypted = false, hasSize = false, hasPath = false;
         void FinishEntry()
         {
-            if (string.IsNullOrEmpty(name) && hasSize && type is not null && SingleStreams.Contains(type))
-                name = ArchiveFormat.BaseName(path);
-            if (name is not null)
-                items.Add(new(name, directory, size, modified, encrypted));
+            bool singleStream = hasSize && type is not null && SingleStreams.Contains(type);
+            if (items is null)
+            {
+                if (!directory && (hasPath || singleStream))
+                    total = checked(total + (size ?? 0));
+            }
+            else
+            {
+                if (string.IsNullOrEmpty(name) && singleStream)
+                    name = ArchiveFormat.BaseName(path);
+                if (name is not null)
+                    items.Add(new(name, directory, size, modified, encrypted));
+            }
             name = null;
             modified = "";
             size = null;
-            directory = encrypted = hasSize = false;
+            directory = encrypted = hasSize = hasPath = false;
         }
 
         await RunAsync(["l", "-slt", "-bsp0", .. ReadOptions(codePage), "--", path],
@@ -207,8 +285,12 @@ internal static partial class ArchiveEngine
                 ReadOnlySpan<char> value = line.AsSpan(equals + 3);
                 switch (line.AsSpan(0, equals))
                 {
-                    case "Path": name = value.ToString(); break;
-                    case "Modified": modified = value.ToString(); break;
+                    case "Path":
+                        hasPath = true;
+                        if (items is not null)
+                            name = value.ToString();
+                        break;
+                    case "Modified" when items is not null: modified = value.ToString(); break;
                     case "Size":
                         hasSize = true;
                         size = long.TryParse(value, out long parsed) ? parsed : null;
@@ -219,7 +301,7 @@ internal static partial class ArchiveEngine
                 }
             });
         FinishEntry();
-        return items;
+        return total;
     }
 
     public static async Task TestAsync(ArchiveSession session, int? codePage, string? password,
@@ -268,12 +350,13 @@ internal static partial class ArchiveEngine
             token.ThrowIfCancellationRequested();
 
             // Smart extraction: an archive that already wraps everything in one item does not get a second folder.
-            if (smart && Directory.GetFileSystemEntries(stage.Path) is [string only])
+            if (smart && Directory.EnumerateFileSystemEntries(stage.Path).Take(2).ToArray() is [string only])
             {
                 bool isDirectory = Directory.Exists(only);
                 while (true)
                 {
-                    string target = FreeName(Path.Combine(parent, Path.GetFileName(only)), isDirectory);
+                    token.ThrowIfCancellationRequested();
+                    string target = FreeName(Path.Combine(parent, Path.GetFileName(only)), isDirectory, token);
                     try
                     {
                         if (isDirectory)
@@ -287,7 +370,8 @@ internal static partial class ArchiveEngine
             }
             while (true)
             {
-                string target = FreeName(destination, isDirectory: true);
+                token.ThrowIfCancellationRequested();
+                string target = FreeName(destination, isDirectory: true, token);
                 try
                 {
                     Directory.Move(stage.Path, target);
@@ -301,9 +385,16 @@ internal static partial class ArchiveEngine
         using var output = TempDirectory.NextToOutput(destination);
         await ExtractToStageAsync(session, output.Path, codePage, password, selected, progress, token);
         token.ThrowIfCancellationRequested();
-        var entries = Directory.GetFileSystemEntries(output.Path);
-        ConflictAction? choice = entries.Any(item => Path.Exists(Path.Combine(destination, Path.GetFileName(item))))
-            ? conflict() : null;
+        var entries = new List<string>();
+        bool hasConflict = false;
+        foreach (string item in Directory.EnumerateFileSystemEntries(output.Path))
+        {
+            token.ThrowIfCancellationRequested();
+            entries.Add(item);
+            hasConflict = hasConflict || Path.Exists(Path.Combine(destination, Path.GetFileName(item)));
+        }
+        token.ThrowIfCancellationRequested();
+        ConflictAction? choice = hasConflict ? conflict() : null;
         if (choice == ConflictAction.Cancel)
             throw new OperationCanceledException();
         int skipped = 0;
@@ -313,10 +404,12 @@ internal static partial class ArchiveEngine
             bool directory = Directory.Exists(item);
             while (true)
             {
+                token.ThrowIfCancellationRequested();
                 if (Path.Exists(target))
                 {
                     progress.Report(new("正在处理同名文件…"));
                     choice ??= conflict();
+                    token.ThrowIfCancellationRequested();
                     if (choice == ConflictAction.Cancel)
                         throw new OperationCanceledException();
                     if (choice == ConflictAction.Skip)
@@ -324,7 +417,7 @@ internal static partial class ArchiveEngine
                         skipped++;
                         break;
                     }
-                    target = FreeName(target, directory);
+                    target = FreeName(target, directory, token);
                 }
                 try
                 {
@@ -405,10 +498,10 @@ internal static partial class ArchiveEngine
 
         token.ThrowIfCancellationRequested();
         if (volumeSize is not null)
-            return MoveVolumes(target, output, renameIfExists);
+            return MoveVolumes(target, output, renameIfExists, token);
         while (true)
         {
-            string final = renameIfExists ? FreeName(output, isDirectory: false) : output;
+            string final = renameIfExists ? FreeName(output, isDirectory: false, token) : output;
             try
             {
                 File.Move(target, final);
@@ -439,16 +532,40 @@ internal static partial class ArchiveEngine
     private static bool IsTaken(string archive) => Path.Exists(archive) || Path.Exists(VolumePath(archive, 1));
 
     /// <summary>Moves finished volumes into place together and returns the one to open.</summary>
-    private static string MoveVolumes(string staged, string output, bool renameIfExists)
+    private static string MoveVolumes(string staged, string output, bool renameIfExists, CancellationToken token)
     {
-        string final = output;
-        for (int number = 2; renameIfExists && IsTaken(final); number++)
-            final = $"{output[..^Path.GetExtension(output).Length]} ({number}){Path.GetExtension(output)}";
         int count = 0;
         while (File.Exists(VolumePath(staged, count + 1)))
+        {
+            token.ThrowIfCancellationRequested();
             count++;
+        }
         if (count == 0)
             throw new ArchiveException("压缩引擎没有生成分卷文件。");
+
+        // Also avoid an old trailing part that a reader could append to the new set.
+        bool Conflicts(string candidate)
+        {
+            token.ThrowIfCancellationRequested();
+            if (Path.Exists(candidate))
+                return true;
+            int last = count == 1 ? 1 : count + 1;
+            for (int part = 1; part <= last; part++)
+            {
+                token.ThrowIfCancellationRequested();
+                if (Path.Exists(VolumePath(candidate, part)))
+                    return true;
+            }
+            return false;
+        }
+        string final = output;
+        for (int number = 2; Conflicts(final); number++)
+        {
+            if (!renameIfExists)
+                throw new ArchiveException("输出位置已有同名项目。请选择其他文件名。");
+            final = $"{output[..^Path.GetExtension(output).Length]} ({number}){Path.GetExtension(output)}";
+        }
+        token.ThrowIfCancellationRequested();
         // A single volume is a complete archive, so it does not need the .001 suffix.
         if (count == 1)
         {
@@ -476,8 +593,7 @@ internal static partial class ArchiveEngine
     {
         if (session.IsCompressedTar)
             return null;
-        var items = await ListAsync(session, null, password, progress, token);
-        return items.Where(item => !item.Directory).Sum(item => item.Size ?? 0);
+        return await ReadListingAsync(session, null, password, progress, token, items: null);
     }
 
     internal static Func<string, long?> FreeSpace { get; set; } = Native.FreeSpace;
@@ -552,8 +668,9 @@ internal static partial class ArchiveEngine
         return list;
     }
 
-    private static string FreeName(string path, bool isDirectory)
+    private static string FreeName(string path, bool isDirectory, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         if (!Path.Exists(path))
             return path;
         string ext = isDirectory ? "" : ArchiveFormat.Compound.FirstOrDefault(ext =>
@@ -561,6 +678,7 @@ internal static partial class ArchiveEngine
         string stem = path[..(path.Length - ext.Length)];
         for (int number = 2; ; number++)
         {
+            token.ThrowIfCancellationRequested();
             string candidate = $"{stem} ({number}){ext}";
             if (!Path.Exists(candidate))
                 return candidate;

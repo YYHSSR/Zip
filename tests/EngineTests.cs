@@ -281,6 +281,59 @@ public static class EngineTests
     }
 
     [Test]
+    public static async Task Later_volume_conflicts_rename_the_whole_set()
+    {
+        using var work = new Work();
+        byte[] data = new byte[250_000];
+        new Random(4).NextBytes(data);
+        string source = work.At("sample.bin");
+        File.WriteAllBytes(source, data);
+        string existing = work.Write("sample.zip.002", "keep");
+        var result = await ArchiveEngine.CompressEachAsync([source], work.Root, ArchiveFormat.Zip, 1,
+            null, false, Quiet, default, 65_536);
+        Check.Equal(work.At("sample (2).zip.001"), result.Single());
+        Check.Equal("keep", File.ReadAllText(existing));
+        Check.True(!File.Exists(work.At("sample.zip.001")), "partial set left behind");
+        await Unpack(result.Single(), work.At("joined"));
+        Check.True(data.AsSpan().SequenceEqual(File.ReadAllBytes(work.At("joined/sample.bin"))), "wrong content");
+        await Check.Throws<ArchiveException>(() => Pack(work, ArchiveFormat.Zip, "sample.zip",
+            volume: 65_536, sources: [source]));
+        Check.Equal("keep", File.ReadAllText(existing));
+    }
+
+    [Test]
+    public static async Task Cancellation_before_merge_keeps_the_destination_unchanged()
+    {
+        using var work = new Work();
+        string archive = await Pack(work, ArchiveFormat.Zip, "merge.zip",
+            sources: [work.Write("a.txt", "new"), work.Write("b.txt", "other")]);
+        string original = work.Write("out/a.txt", "old");
+        using var session = new ArchiveSession(archive);
+        using var stop = new CancellationTokenSource();
+        await Check.Throws<OperationCanceledException>(() => ArchiveEngine.ExtractAsync(session, work.At("out"),
+            false, null, null, null, Quiet, () => { stop.Cancel(); return ConflictAction.KeepBoth; }, stop.Token));
+        Check.Same([original], Directory.GetFileSystemEntries(work.At("out")));
+        Check.Equal("old", File.ReadAllText(original));
+    }
+
+    [Test]
+    public static async Task Measured_size_matches_file_entries()
+    {
+        using var work = new Work();
+        string note = work.Write("note.txt", "sample");
+        foreach (var format in ArchiveFormat.All)
+        {
+            string archive = await Pack(work, format, "data" + format.Extension,
+                sources: format.SingleFile ? [note] : [work.Source]);
+            using var session = new ArchiveSession(archive);
+            long? expected = session.IsCompressedTar ? null :
+                (await ArchiveEngine.ListAsync(session, null, null, Quiet, default))
+                .Where(item => !item.Directory).Sum(item => item.Size ?? 0);
+            Check.Equal(expected, await ArchiveEngine.MeasureAsync(session, null, Quiet, default), format.Label);
+        }
+    }
+
+    [Test]
     public static async Task Separate_archives_get_their_own_names()
     {
         using var work = new Work();

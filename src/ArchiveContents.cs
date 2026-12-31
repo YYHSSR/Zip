@@ -115,16 +115,18 @@ internal sealed class ArchiveContents
             file.Path.StartsWith("META-INF/", StringComparison.OrdinalIgnoreCase) &&
                 Path.GetExtension(file.Name).ToUpperInvariant() is ".SF" or ".RSA" or ".DSA" or ".EC");
 
-    public IEnumerable<ArchiveRow> Search(string query)
+    public IEnumerable<ArchiveRow> Search(string query, CancellationToken token = default)
     {
         var pending = new Stack<ArchiveFolder>();
         pending.Push(Root);
         while (pending.TryPop(out ArchiveFolder? folder))
         {
+            token.ThrowIfCancellationRequested();
             if (folder.Parent is not null && folder.Path.Contains(query, StringComparison.OrdinalIgnoreCase))
                 yield return folder.AsRow();
             foreach (ArchiveRow file in folder.Files)
             {
+                token.ThrowIfCancellationRequested();
                 if (file.Path.Contains(query, StringComparison.OrdinalIgnoreCase))
                     yield return file;
             }

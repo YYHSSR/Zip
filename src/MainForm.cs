@@ -69,6 +69,8 @@ internal sealed class MainForm : Form
     private ArchiveContents? contents;
     private ArchiveFolder? currentFolder;
     private ArchiveRow[] visibleFiles = [];
+    private CancellationTokenSource? pendingQuery;
+    private ArchiveFolder? displayedFolder;
     private string? password;
     private int? codePage;
     private string? lastExtracted;
@@ -356,6 +358,7 @@ internal sealed class MainForm : Form
         test.Click += (_, _) => Test();
         search.TextChanged += (_, _) =>
         {
+            pendingQuery?.Cancel();
             filterDelay.Stop();
             if (!loading)
                 filterDelay.Start();
@@ -422,6 +425,7 @@ internal sealed class MainForm : Form
         };
         FormClosed += (_, _) =>
         {
+            pendingQuery?.Cancel();
             opened.Dispose();
             archive?.Dispose();
             filterDelay.Dispose();
@@ -801,8 +805,10 @@ internal sealed class MainForm : Form
 
     // ── List ───────────────────────────────────────────────────────────
 
-    private void RefreshFileList()
+    private async void RefreshFileList()
     {
+        pendingQuery?.Cancel();
+        filterDelay.Stop();
         if (archive is not { } session || contents is not { } catalogue || currentFolder is not { } folder)
         {
             browser.Visible = false;
@@ -815,11 +821,42 @@ internal sealed class MainForm : Form
         }
 
         string query = search.Text.Trim();
+        var request = new ArchiveQuery(catalogue, folder, query, sortColumn, sortDescending);
+        using var stop = new CancellationTokenSource();
+        pendingQuery = stop;
+        ArchiveRow[] rows;
+        try
+        {
+            if (request.IsLarge && displayedFolder != folder)
+            {
+                // Never allow a selection in the previous folder to act on the new archive.
+                files.SelectedIndices.Clear();
+                files.VirtualListSize = 0;
+                visibleFiles = [];
+                displayedFolder = null;
+                UpdateButtons();
+            }
+            rows = request.IsLarge
+                ? await Task.Run(() => request.Run(stop.Token), stop.Token)
+                : request.Run(stop.Token);
+            if (stop.IsCancellationRequested || IsDisposed || Disposing)
+                return;
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
+        catch (Exception error)
+        {
+            if (!stop.IsCancellationRequested && !IsDisposed)
+                JobDialog.ShowError(this, error);
+            return;
+        }
+        finally
+        {
+            if (pendingQuery == stop)
+                pendingQuery = null;
+        }
+        displayedFolder = folder;
         showingSearch = query.Length > 0;
-        IEnumerable<ArchiveRow> rows = showingSearch ? catalogue.Search(query) :
-            folder.Folders.Values.Select(item => item.AsRow()).Concat(folder.Files);
-        visibleFiles = rows.ToArray();
-        Array.Sort(visibleFiles, CompareRows);
+        visibleFiles = rows;
         files.BeginUpdate();
         files.SelectedIndices.Clear();
         files.VirtualListSize = visibleFiles.Length;
@@ -859,29 +896,6 @@ internal sealed class MainForm : Form
         // Tiny or already-compressed content can make the archive larger; a ratio would only confuse then.
         return packed < unpacked ? $"{summary}（节省 {100 - packed * 100d / unpacked:0}%）" : summary;
     }
-
-    private int CompareRows(ArchiveRow left, ArchiveRow right)
-    {
-        int group = (left.Folder is null).CompareTo(right.Folder is null);
-        if (group != 0)
-            return group;
-        var text = StringComparer.CurrentCultureIgnoreCase;
-        int order = sortColumn switch
-        {
-            1 => text.Compare(Describe(left).Type, Describe(right).Type),
-            2 => Nullable.Compare(left.Item?.Size, right.Item?.Size),
-            3 => StringComparer.Ordinal.Compare(left.Item?.Modified, right.Item?.Modified),
-            _ => NaturalCompare(left.Name, right.Name)
-        };
-        if (order == 0)
-            order = NaturalCompare(left.Path, right.Path);
-        return sortDescending ? -Math.Sign(order) : order;
-    }
-
-    // Sorts "第2集" before "第10集", as Explorer does.
-    [System.Runtime.InteropServices.DllImport("shlwapi.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-    private static extern int StrCmpLogicalW(string left, string right);
-    private static int NaturalCompare(string left, string right) => StrCmpLogicalW(left, right);
 
     private void UpdateButtons()
     {
@@ -1005,7 +1019,7 @@ internal sealed class MainForm : Form
         string[] paths = ArchivePaths(rows);
         if (paths.Length == 0)
             return null;
-        var temp = new TempDirectory();
+        var temp = TempDirectory.ForExternalUse();
         var result = Program.WithPassword<bool>(this, title, password,
             async (secret, _, progress, token) =>
             {

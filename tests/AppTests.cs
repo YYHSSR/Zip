@@ -24,6 +24,76 @@ public static partial class AppTests
     }
 
     [Test]
+    public static void Default_settings_target_the_right_installation()
+    {
+        Check.Equal("ms-settings:defaultapps?registeredAppUser=ZIP", FileAssociation.SettingsUri(false, null));
+        Check.Equal("ms-settings:defaultapps?registeredAUMID=QuickZip.Desktop_test%21QuickZip",
+            FileAssociation.SettingsUri(true, "QuickZip.Desktop_test!QuickZip"));
+        Check.Equal("ms-settings:defaultapps", FileAssociation.SettingsUri(true, null));
+    }
+
+    [Test]
+    public static async Task Background_queries_keep_order_and_cancel()
+    {
+        ArchiveItem[] items = Enumerable.Range(1, 5000)
+            .Select(i => new ArchiveItem($"data/File{i}.txt", false, i, "", false))
+            .Append(new ArchiveItem("info.md", false, 10, "", false)).ToArray();
+        var contents = new ArchiveContents(items, default, default);
+        var search = new ArchiveQuery(contents, contents.Root, "DATA/", 0, false);
+        Check.True(search.IsLarge, "large search should run in the background");
+        var rows = await Task.Run(() => search.Run(default));
+        Check.Equal(5000, rows.Length);
+        Check.Equal("File2.txt", rows[1].Name);
+        Check.Equal("File10.txt", rows[9].Name);
+        var bySize = search with { Column = 2, Descending = true };
+        Check.Equal("File5000.txt", bySize.Run(default)[0].Name);
+        var byType = search with { Column = 1, Text = "." };
+        Check.Equal(5001, (await Task.Run(() => byType.Run(default))).Length);
+        var byFolder = search with { Text = "", Descending = true };
+        Check.Equal("data", byFolder.Run(default)[0].Name);
+        using var stop = new CancellationTokenSource();
+        using var enumerator = contents.Search("File", stop.Token).GetEnumerator();
+        Check.True(enumerator.MoveNext(), "missing first result");
+        stop.Cancel();
+        await Check.Throws<OperationCanceledException>(() => Task.Run(() => enumerator.MoveNext()));
+        await Check.Throws<OperationCanceledException>(() => Task.Run(() => search.Run(stop.Token)));
+    }
+
+    [Test]
+    public static void Cleanup_only_removes_abandoned_work()
+    {
+        using var root = new TempDirectory();
+        string Sample(bool marked, bool old)
+        {
+            string path = Path.Combine(root.Path, "QuickZip-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(path);
+            File.WriteAllText(Path.Combine(path, "data.txt"), "data");
+            if (marked)
+                File.WriteAllText(path + ".lease", "");
+            if (old)
+            {
+                Directory.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-8));
+                if (marked)
+                    File.SetLastWriteTimeUtc(path + ".lease", DateTime.UtcNow.AddDays(-8));
+            }
+            return path;
+        }
+        string stale = Sample(true, true), current = Sample(true, false), unrelated = Sample(false, true);
+        using var active = new TempDirectory(root.Path);
+        using var transferred = active.Transfer();
+        active.Dispose();
+        TempDirectory.CleanAbandoned(root.Path, DateTime.UtcNow.AddDays(-7));
+        Check.True(!Directory.Exists(stale) && !File.Exists(stale + ".lease"), "stale work left behind");
+        Check.True(Directory.Exists(current) && Directory.Exists(unrelated), "fresh or unmarked work removed");
+        TempDirectory.CleanAbandoned(root.Path, DateTime.UtcNow.AddDays(1));
+        Check.True(Directory.Exists(transferred.Path) && File.Exists(transferred.Path + ".lease"), "active work removed");
+        transferred.Dispose();
+        Check.True(!Directory.Exists(active.Path) && !File.Exists(active.Path + ".lease"), "lease not released");
+        using var external = TempDirectory.ForExternalUse();
+        Check.True(!File.Exists(external.Path + ".lease"), "external edits must not be scavenged");
+    }
+
+    [Test]
     public static void Volume_sizes_are_parsed()
     {
         foreach (var (text, expected) in new (string, long?)[] { ("不分卷", null), ("", null), ("100 MB", 100L << 20), ("100", 100L << 20),

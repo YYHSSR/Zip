@@ -145,12 +145,15 @@ internal static class FileAssociation
         Native.NotifyAssociationsChanged();
     }
 
+    internal static string SettingsUri(bool packaged, string? appId) =>
+        !packaged ? $"ms-settings:defaultapps?registeredAppUser={Uri.EscapeDataString(AppName)}" :
+        string.IsNullOrWhiteSpace(appId) ? "ms-settings:defaultapps" :
+        $"ms-settings:defaultapps?registeredAUMID={Uri.EscapeDataString(appId)}";
+
     /// <summary>Opens ZIP's page in Settings → Default apps (Windows 11), or the general page elsewhere.</summary>
     public static void OpenDefaultAppsSettings()
     {
-        string target = Native.IsPackaged
-            ? "ms-settings:defaultapps"
-            : $"ms-settings:defaultapps?registeredAppUser={Uri.EscapeDataString(AppName)}";
+        string target = SettingsUri(Native.IsPackaged, Native.CurrentAppId());
         try
         {
             Process.Start(new ProcessStartInfo(target) { UseShellExecute = true })?.Dispose();

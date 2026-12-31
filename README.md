@@ -11,7 +11,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4?style=flat-square&logo=windows&logoColor=white)](https://github.com/YYHSSR/Zip)
 [![.NET](https://img.shields.io/badge/.NET-10-512BD4?style=flat-square&logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
 [![WinForms](https://img.shields.io/badge/UI-WinForms-68217A?style=flat-square)](https://github.com/YYHSSR/Zip)
-[![Version](https://img.shields.io/badge/version-0.5.0-2EA043?style=flat-square)](https://github.com/YYHSSR/Zip)
+[![Version](https://img.shields.io/badge/version-0.5.1-2EA043?style=flat-square)](https://github.com/YYHSSR/Zip)
 [![License](https://img.shields.io/badge/license-Non--Commercial%20%7C%20ShareAlike-8B5CF6?style=flat-square)](LICENSE)
 
 [功能](#功能) · [快速开始](#快速开始) · [格式](#支持的格式) · [使用](#使用) · [构建](#构建) · [许可证](#第三方与许可证)
@@ -114,6 +114,7 @@ Windows 会跳到 ZIP 的默认应用设置页，需要你点「设置默认值�
 - 编辑 JAR 后条目会重新排序：`java -jar` 和类路径加载不受影响，但用 `JarInputStream` 流式读取的工具可能读不到清单。
 - 地址栏每一级都可点击跳转；`Alt + ↑` 返回上一级；`Ctrl + F` 搜索整个压缩包。
 - 列表支持按列排序、选中后解压、拖出、完整性校验；打开 ZIP 时可切换文件名编码。
+- 大列表在后台搜索和排序。更换关键词或切换文件夹时，ZIP 会取消上一次查询。
 - 「解压」按钮的下拉菜单提供「解压到当前文件夹」和「解压到同名文件夹」。
 
 ### 设置
@@ -134,7 +135,9 @@ Windows 会跳到 ZIP 的默认应用设置页，需要你点「设置默认值�
 - 密码只保留在当前归档窗口内，通过输入管道交给引擎，其他程序无法从命令行看到。
 - 创建 AES ZIP 使用可打印 ASCII 密码；需要中文密码时选择 7z。
 - 提取到已有目录时，遇到同名顶层文件或目录可以选择保留两份或跳过。
-- 解压前会检查目标磁盘空间，不够时不会开始解压。
+- 能预估解压大小时，ZIP 会检查目标磁盘空间。右键解压会逐项统计大小，减少内存占用。
+- 合并到已有目录时，取消会停止移动后续项目，已经移入的文件会保留。
+- 启动时清理超过 7 天且已不再使用的 ZIP 临时工作目录。自动清理会跳过外部编辑副本和输出目录。
 - 解压前建议先看清目标目录，避免覆盖已有文件。
 
 ## 构建
